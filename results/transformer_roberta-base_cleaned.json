@@ -1,0 +1,47 @@
+{
+  "model": "roberta-base (fine-tuned)",
+  "text": "cleaned",
+  "run": "roberta-base_cleaned",
+  "train": 12250,
+  "dev": 1362,
+  "test": 3404,
+  "epochs": 3,
+  "best_epoch": 3,
+  "dev_macro_f1": [
+    0.8456,
+    0.8638,
+    0.8873
+  ],
+  "lr": 2e-05,
+  "effective_batch": 16,
+  "max_length": 512,
+  "device": "NVIDIA GeForce RTX 3050 Laptop GPU",
+  "limit": null,
+  "skipped_batches": 0,
+  "frozen_embeddings": true,
+  "accuracy": 0.8851351351351351,
+  "macro_f1": 0.8806927462669593,
+  "ci_low": 0.869370587580559,
+  "ci_high": 0.8906037435012122,
+  "f1_left": 0.900286715514495,
+  "f1_center": 0.863102998696219,
+  "f1_right": 0.8786885245901639,
+  "matrix": [
+    [
+      1413,
+      48,
+      72
+    ],
+    [
+      84,
+      662,
+      45
+    ],
+    [
+      109,
+      33,
+      938
+    ]
+  ],
+  "seconds": 2900
+}

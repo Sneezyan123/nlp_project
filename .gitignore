@@ -13,3 +13,5 @@ Thumbs.db
 /data/*.gz
 /data/*.pdf
 /data/*.part
+/logs/
+/checkpoints/

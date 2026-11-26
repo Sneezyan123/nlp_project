@@ -1,0 +1,47 @@
+{
+  "model": "distilroberta-base (fine-tuned)",
+  "text": "cleaned",
+  "run": "distilroberta-base_cleaned",
+  "train": 12250,
+  "dev": 1362,
+  "test": 3404,
+  "epochs": 3,
+  "best_epoch": 3,
+  "dev_macro_f1": [
+    0.8347,
+    0.8416,
+    0.8594
+  ],
+  "lr": 3e-05,
+  "effective_batch": 16,
+  "max_length": 512,
+  "device": "NVIDIA GeForce RTX 3050 Laptop GPU",
+  "limit": null,
+  "skipped_batches": 0,
+  "frozen_embeddings": true,
+  "accuracy": 0.8810223266745005,
+  "macro_f1": 0.8763698818507164,
+  "ci_low": 0.8649174067223011,
+  "ci_high": 0.8868176260169939,
+  "f1_left": 0.8944216829498897,
+  "f1_center": 0.8556291390728477,
+  "f1_right": 0.8790588235294118,
+  "matrix": [
+    [
+      1419,
+      48,
+      66
+    ],
+    [
+      100,
+      646,
+      45
+    ],
+    [
+      121,
+      25,
+      934
+    ]
+  ],
+  "seconds": 1583
+}
