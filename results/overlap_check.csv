@@ -1,0 +1,10 @@
+model,subset,n,macro_f1
+TF-IDF 1–2-grams + LR,all,3404,0.6172181898007681
+TF-IDF 1–2-grams + LR,no sibling in training,1627,0.5986747197257395
+TF-IDF 1–2-grams + LR,max cosine < 0.5,3077,0.6203373559942791
+distilroberta-base_cleaned,all,3404,0.8763698818507164
+distilroberta-base_cleaned,no sibling in training,1627,0.8735832726451047
+distilroberta-base_cleaned,max cosine < 0.5,3077,0.8755506902787248
+roberta-base_cleaned,all,3404,0.8806927462669593
+roberta-base_cleaned,no sibling in training,1627,0.8847438430619418
+roberta-base_cleaned,max cosine < 0.5,3077,0.8805371477284206
