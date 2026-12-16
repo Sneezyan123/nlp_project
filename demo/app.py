@@ -165,9 +165,9 @@ def make_ui(weights, samples):
             return populate
 
         with gr.Row():
-            for i, name in enumerate(["Дебати", "Імпічмент", "Запит до Пентагону"]):
+            for i, name in enumerate(["Лівий приклад", "Центристський приклад", "Правий приклад"]):
                 gr.Button(name, size="sm").click(fill_example(i), None, [title, body, card], queue=False)
-        gr.Markdown(model.name + " · Англомовні новини США · Приклади з All the News 2.0")
+        gr.Markdown(model.name + " · Англомовні новини США · Приклади з тестової частини AllSides")
         go.click(lambda a,b: result(model,a,b), [title,body], card, queue=False, api_name="classify")
         clear.click(lambda: ("","",empty), None, [title,body,card], queue=False)
         for box in [title,body]:
