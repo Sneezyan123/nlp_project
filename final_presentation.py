@@ -159,14 +159,14 @@ class Deck:
         p = tf.paragraphs[0]
         p.alignment = {"left": PP_ALIGN.LEFT, "center": PP_ALIGN.CENTER, "right": PP_ALIGN.RIGHT}[align]
         p.line_spacing = Pt(lh * PT)
-        run = p.add_run()
-        run.text = "\v".join(rows)
-        run.font.size = Pt(size * PT)
-        run.font.name = "Rubik" if font.startswith("Rubik") else "Inter"
-        run.font.bold = font.endswith("700")
-        run.font.color.rgb = RGBColor.from_string(color[1:])
-        if url:
-            run.hyperlink.address = url
+        p.text = "\v".join(rows)  # paragraph-level \v becomes a real <a:br/>, run-level would be escaped
+        for run in p.runs:
+            run.font.size = Pt(size * PT)
+            run.font.name = "Rubik" if font.startswith("Rubik") else "Inter"
+            run.font.bold = font.endswith("700")
+            run.font.color.rgb = RGBColor.from_string(color[1:])
+            if url:
+                run.hyperlink.address = url
         return height
 
     def image(self, path, x, y, w, h):
