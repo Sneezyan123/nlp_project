@@ -3,4 +3,4 @@
 # Colab and Kaggle notebooks already include torch and transformers.
 # Tested with torch 2.14.1+cu130 and transformers 5.24.1 (Python 3.12, Windows 11, RTX 3050 Laptop).
 torch>=2.4
-transformers>=4.44
+transformers>=5.0

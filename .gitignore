@@ -18,3 +18,4 @@ Thumbs.db
 /results/experiments/*_masked.csv.gz
 /results/smoke/
 /annotation/
+/output/demo/*.zip

@@ -62,12 +62,12 @@ def letters_only(text):
     return " ".join(PUNCTUATION.sub(" ", text.lower()).split())
 
 
-def features(text):
-    """First 350 words after removing publisher boilerplate and digits and normalising quotes and dashes."""
+def features(text, max_words=350):
+    """Clean the article and optionally keep only its opening words."""
     text = NUMBERS.sub(" ", PHOTO_CREDIT.sub(" ", GLUED.sub(" ", text)))
     for pattern, replacement in TYPOGRAPHY:
         text = pattern.sub(replacement, text)
-    return " ".join(BOILERPLATE.sub(" ", text).split()[:350])
+    return " ".join(BOILERPLATE.sub(" ", text).split()[:max_words])
 
 
 def raw_features(text):
@@ -79,8 +79,10 @@ def fingerprint(text):
     return hashlib.sha256(words(text).encode()).hexdigest()
 
 
-def training_data(preprocess=None):
-    """preprocess=raw_features reproduces the interim corpus used by experiments.py."""
+def training_data(preprocess=None, *, full_text=False):
+    """Keep the original 350-word deduplication keys even for longer inputs."""
+    if full_text and preprocess is not None:
+        raise ValueError("Full articles are available with the final preprocessing only")
     preprocess = preprocess or features
     rows = []
     with zipfile.ZipFile(DATA / "corpus.zip") as archive:
@@ -88,9 +90,10 @@ def training_data(preprocess=None):
             label = file.split(" ")[0]
             if label in LABELS and file.endswith(".txt"):
                 text = archive.read(file).decode("utf-8-sig", "replace")
-                body = preprocess(text)
+                body = features(text, max_words=None) if full_text else preprocess(text)
                 if len(body.split()) >= 40:
-                    rows.append((fingerprint(body), file, label, body, raw_features(text)))
+                    key = " ".join(body.split()[:350]) if full_text else body
+                    rows.append((fingerprint(key), file, label, body, raw_features(text)))
     frame = pd.DataFrame(rows, columns=["id", "file", "label", "text", "raw"])
     consistent = frame.groupby("id").label.transform("nunique") == 1
     return frame[consistent].drop_duplicates("id").reset_index(drop=True)
