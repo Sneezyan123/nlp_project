@@ -98,9 +98,9 @@
           0
         ]
       ],
-      "C": NaN,
-      "features": NaN,
-      "seconds": NaN
+      "C": null,
+      "features": null,
+      "seconds": null
     },
     {
       "model": "TF-IDF words + LR, interim preprocessing",
@@ -262,17 +262,20 @@
     "5": {
       "states": 27,
       "articles": 994,
-      "rho": -0.36507936507936506
+      "rho": -0.36507936507936506,
+      "p_value": 0.061142238462642114
     },
     "10": {
       "states": 20,
       "articles": 946,
-      "rho": -0.13984962406015036
+      "rho": -0.13984962406015036,
+      "p_value": 0.5564935505662203
     },
     "20": {
       "states": 17,
       "articles": 905,
-      "rho": -0.11764705882352941
+      "rho": -0.11764705882352941,
+      "p_value": 0.6529334399539918
     }
   }
 }

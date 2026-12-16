@@ -5,6 +5,7 @@ Run after analysis.py (and transformer.py, if used). For every predictions file 
   - test articles whose most similar training article has TF-IDF cosine similarity below 0.5.
 Writes results/overlap_check.csv.
 """
+import json
 import re
 
 import numpy as np
@@ -29,12 +30,17 @@ def main():
     test = test.assign(similarity=similarity, sibling=test.file.map(sibling_key).isin(set(train.file.map(sibling_key))))
     test = test.set_index("file")
 
-    files = {"TF-IDF 1–2-grams + LR": analysis.OUT / "test_predictions.csv"}
-    for path in sorted(analysis.OUT.glob("transformer_*_predictions.csv")):
-        files[path.name.removeprefix("transformer_").removesuffix("_predictions.csv")] = path
+    files = {analysis.MAIN_MODEL: analysis.OUT / "test_predictions.csv"}
+    for path in sorted(analysis.OUT.glob("transformer_*.json")):
+        run = json.loads(path.read_text(encoding="utf-8"))
+        if not run.get("limit"):
+            files[run["run"]] = path.with_name(path.stem + "_predictions.csv")
     rows = []
     for name, path in files.items():
-        predicted = pd.read_csv(path).set_index("file").predicted.reindex(test.index)
+        saved = pd.read_csv(path).set_index("file")
+        if not saved.index.is_unique or len(saved) != len(test) or not saved.label.reindex(test.index).equals(test.label):
+            raise ValueError(f"{path} does not match the current test split")
+        predicted = saved.predicted.reindex(test.index)
         subsets = {"all": test.index, "no sibling in training": test.index[~test.sibling],
                    "max cosine < 0.5": test.index[test.similarity < .5]}
         for subset, index in subsets.items():

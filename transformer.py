@@ -89,6 +89,12 @@ def main():
     if device.type == "cpu":
         print("Warning: no CUDA GPU found. Full training on CPU takes several hours.")
     run = re.sub(r"[^\w.-]+", "-", args.model.split("/")[-1]) + "_" + args.text
+    if args.limit is not None and args.limit < 1:
+        raise ValueError("--limit must be positive")
+    output = analysis.OUT / "smoke" if args.limit else analysis.OUT
+    output.mkdir(exist_ok=True)
+    if args.limit:
+        run += f"_limit{args.limit}"
     column = "text" if args.text == "cleaned" else "raw"
     start = time.time()
 
@@ -184,25 +190,24 @@ def main():
                   skipped_batches=skipped, frozen_embeddings=args.freeze_embeddings, **metrics)
     test.assign(predicted=predicted, **{f"p_{label.lower()}": test_probs[:, i] for i, label in enumerate(LABELS)})[
         ["file", "label", "predicted"] + [f"p_{label.lower()}" for label in LABELS]
-    ].to_csv(analysis.OUT / f"transformer_{run}_predictions.csv", index=False)
+    ].to_csv(output / f"transformer_{run}_predictions.csv", index=False)
 
     if not args.no_news:
-        news, _ = analysis.news_data()
+        news, _ = analysis.news_data(include_raw=args.text == "raw")
         news = news[~news.id.isin(corpus.id)].copy()
         if args.limit:
             news = news.sample(min(args.limit, len(news)), random_state=analysis.SEED)
-        if args.text == "raw":
-            print("Note: news are scored with the cleaned text; the archive keeps no interim-preprocessed copy.")
-        news_probs = probabilities(model, loader(tokenizer, news.text, None, args.batch * 2, args.max_length, False), device)
+        news_probs = probabilities(model, loader(tokenizer, news[column], None, args.batch * 2, args.max_length, False), device)
         for i, label in enumerate(LABELS):
             news[label] = news_probs[:, i]
         news["score"] = news.Right - news.Left
         news.groupby(["outlet", "year"]).agg(n=("score", "size"), score=("score", "mean"), left=("Left", "mean"),
                                              center=("Center", "mean"), right=("Right", "mean")
-                                             ).to_csv(analysis.OUT / f"transformer_{run}_outlets.csv")
+                                             ).to_csv(output / f"transformer_{run}_outlets.csv")
 
     result["seconds"] = round(time.time() - start)
-    (analysis.OUT / f"transformer_{run}.json").write_text(json.dumps(result, indent=2, default=float), encoding="utf-8")
+    result["scored_news"] = not args.no_news
+    (output / f"transformer_{run}.json").write_text(json.dumps(result, indent=2, default=float), encoding="utf-8")
     if args.save:
         model.save_pretrained(args.save)
         tokenizer.save_pretrained(args.save)
