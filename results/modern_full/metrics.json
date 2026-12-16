@@ -1,0 +1,99 @@
+{
+  "model": "answerdotai/ModernBERT-base",
+  "revision": "8949b909ec900327062f0ebf497f51aef5e6f0c8",
+  "device": "NVIDIA A100-SXM4-40GB",
+  "torch": "2.14.1+cu130",
+  "transformers": "5.24.1",
+  "train": 12250,
+  "dev": 1362,
+  "test": 3404,
+  "epochs": 3,
+  "dev_macro_f1": [
+    0.784847370936978,
+    0.8403750143067111,
+    0.8527270961872541
+  ],
+  "best_epoch": 3,
+  "trainable": 110924547,
+  "frozen_word_embeddings": true,
+  "seed": 42,
+  "lr": 2e-05,
+  "effective_batch": 16,
+  "max_words": 350,
+  "max_length": 512,
+  "precision": "torch.bfloat16",
+  "training_and_validation_s": 272.01126622699996,
+  "vs_roberta": {
+    "n": 3404,
+    "macro_f1_before": 0.8806927462669593,
+    "macro_f1_after": 0.8711479419196575,
+    "delta": -0.00954480434730176,
+    "delta_ci": [
+      -0.020035388624225447,
+      0.0010761700516410645
+    ],
+    "resamples": 10000,
+    "changed": 354,
+    "gained": 144,
+    "lost": 177,
+    "mcnemar_p": 0.07392400625696051
+  },
+  "accuracy": 0.8754406580493537,
+  "macro_f1": 0.8711479419196575,
+  "ci_low": 0.8595258986559201,
+  "ci_high": 0.8825634165865989,
+  "f1_left": 0.8874430709173715,
+  "f1_center": 0.8474358974358974,
+  "f1_right": 0.8785648574057038,
+  "matrix": [
+    [
+      1364,
+      77,
+      92
+    ],
+    [
+      83,
+      661,
+      47
+    ],
+    [
+      94,
+      31,
+      955
+    ]
+  ],
+  "seconds": 352.806741723,
+  "context": {
+    "all": {
+      "n": 3404,
+      "macro_f1_before": 0.8676338433253755,
+      "macro_f1_after": 0.8627349274224488,
+      "delta": -0.0048989159029266816,
+      "delta_ci": [
+        -0.013049061543593487,
+        0.003228851516351615
+      ],
+      "resamples": 10000,
+      "changed": 198,
+      "gained": 80,
+      "lost": 92,
+      "mcnemar_p": 0.40168353655050565
+    },
+    "over_512": {
+      "n": 2813,
+      "macro_f1_before": 0.8703132012199492,
+      "macro_f1_after": 0.8642294299549057,
+      "delta": -0.006083771265043447,
+      "delta_ci": [
+        -0.016118037830833216,
+        0.0038305830233431523
+      ],
+      "resamples": 10000,
+      "changed": 198,
+      "gained": 80,
+      "lost": 92,
+      "mcnemar_p": 0.40168353655050565
+    },
+    "short_disagreements": 0
+  }
+}

@@ -1,1 +1,5 @@
 data/votes2016.csv text eol=crlf
+*.pdf binary
+*.pptx binary
+*.ttf binary
+*.png binary

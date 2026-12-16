@@ -1,293 +1,335 @@
-"""Build the final PDF from the saved results. Run from any working directory."""
+"""Rebuild the Ukrainian defence PDF using the team's interim layout."""
+import argparse
 import json
 from pathlib import Path
-from xml.sax.saxutils import escape
 
 import numpy as np
 import pandas as pd
-from reportlab.lib import colors
-from reportlab.lib.styles import ParagraphStyle
-from reportlab.pdfgen.canvas import Canvas
+from reportlab.lib.colors import HexColor
+from reportlab.lib.utils import simpleSplit
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
-from reportlab.platypus import Paragraph
+from reportlab.pdfgen.canvas import Canvas
 
 ROOT = Path(__file__).resolve().parent
-OUT = ROOT / "results"
+DATA, ASSETS = ROOT / "results", ROOT / "assets"
 DEST = ROOT / "output/pdf/polarization.pdf"
-DEST.parent.mkdir(parents=True, exist_ok=True)
-m = json.loads((OUT / "metrics.json").read_text())
-panel = pd.read_csv(OUT / "outlet_october.csv").set_index(["outlet","year"])
-topics = pd.read_csv(OUT / "topic_shares.csv").set_index(["outlet","year"])
-states = pd.read_csv(OUT / "state_votes.csv")
-articles = pd.read_csv(OUT / "articles.csv.gz")
-models = pd.read_csv(OUT / "model_comparison.csv")
-# Transformer runs from transformer.py join the comparison once their result files exist. Smoke tests are skipped.
-for path in sorted(OUT.glob("transformer_*.json")):
-    run = json.loads(path.read_text(encoding="utf-8"))
-    if not run.get("limit") and run["run"] in {"roberta-base_cleaned", "distilroberta-base_cleaned"}:
-        run.setdefault("scored_news", True)
-        models = pd.concat([models, pd.DataFrame([run])], ignore_index=True)
-top_now = pd.read_csv(OUT / "top_features.csv")
-top_before = pd.read_csv(OUT / "top_features_interim.csv")
-team = [
-    ("Артем Онищук", "Prepared the archives, cleaned both corpora and built the baseline classifier and outlet index."),
-    ("Максим Мацелюх", "Compared classifiers, tested entity masking and publisher cues, and analysed errors and statistical uncertainty."),
-    ("Іван Полянський", "Analysed headline topics and state vote shares, linked articles to states and prepared the presentation."),
-]
-for directory, regular, heavy in [
-    ("C:/Windows/Fonts", "arial.ttf", "arialbd.ttf"),
-    ("/usr/share/fonts/truetype/liberation2", "LiberationSans-Regular.ttf", "LiberationSans-Bold.ttf"),
-    ("/usr/share/fonts/truetype/dejavu", "DejaVuSans.ttf", "DejaVuSans-Bold.ttf"),
-    ("/System/Library/Fonts/Supplemental", "Arial.ttf", "Arial Bold.ttf"),
-]:
-    if all((Path(directory) / f).exists() for f in (regular, heavy)):
-        pdfmetrics.registerFont(TTFont("Body", str(Path(directory) / regular)))
-        pdfmetrics.registerFont(TTFont("Strong", str(Path(directory) / heavy)))
-        break
-else:
-    raise RuntimeError("Install Arial, Liberation Sans or DejaVu Sans for Cyrillic text")
-font, bold = "Body", "Strong"
-c = Canvas(str(DEST), pagesize=(960,540), invariant=1)
-c.setTitle("Evolution of Political Polarization in the United States")
-ink, muted, teal = "#182F39", "#455D65", "#006E70"
-paper, rule = "#FAF9F4", "#C2D0CB"
+DEMO_URL = "https://colab.research.google.com/drive/1fKeBmgtqywq1TLyPmJsn0jrOr82gIzRg"
+W, H = 1440, 810
+NAVY, PAPER, SAND, ORANGE = "#16213A", "#F6F4EF", "#ECE8DF", "#B4471F"
+BLUE, RUST, GREY = "#2C5F9E", "#C0561F", "#6F6A5F"
+INK, MUTED, PALE, PEACH = "#4A5163", "#5E6472", "#C9D1E0", "#F2A673"
+RUB, BOLD, BODY, STRONG = "Rubik400", "Rubik700", "Inter400", "Inter700"
+for font in [RUB, BOLD, BODY, STRONG]:
+    pdfmetrics.registerFont(TTFont(font, str(ASSETS / (font + ".ttf"))))
 
 
-def block(x, top, value, size=19, width=850, face=None, color=ink):
-    p = Paragraph(escape(str(value)), ParagraphStyle("text",fontName=face or font,fontSize=size, leading=size*1.3,textColor=colors.HexColor(color)))
-    _, h = p.wrap(width,540)
-    assert top+h < 530, (value,top,h)
-    p.drawOn(c,x,540-top-h)
-    return h
+def read(name):
+    return json.loads((DATA / name).read_text(encoding="utf-8"))
 
 
-def page(section, title):
-    c.setFillColor(colors.HexColor(paper))
-    c.rect(0,0,960,540,fill=1,stroke=0)
-    block(45,25,section,13,face=bold,color=teal)
-    block(45,55,title,32,face="Times-Bold",width=870)
-    c.setStrokeColor(colors.HexColor(rule))
-    c.line(45,430,915,430)
-    block(879,505,str(c.getPageNumber()),12,width=35,color=muted)
+def n(value):
+    return f"{int(value):,}".replace(",", " ")
 
 
-def item(top, label, body):
-    block(45,top,label,18,width=198,face=bold,color=teal)
-    block(259,top,body,19,width=645)
+def f(value, digits=3, signed=False):
+    if abs(value) < .5 * 10**(-digits):
+        value, signed = 0, False
+    return format(value, ("+" if signed else "") + f".{digits}f").replace(".", ",").replace("-", "−")
 
 
-def table(top, positions, widths, headers, rows, step=38, size=17):
-    for x,w,h in zip(positions,widths,headers):
-        block(x,top,h,14,w,bold,teal)
-    for j,row in enumerate(rows):
-        y=top+32+j*step
-        for i,(x,w,val) in enumerate(zip(positions,widths,row)):
-            block(x,y,val,size,w,bold if i==0 else font)
-        c.setStrokeColor(colors.HexColor(rule))
-        c.line(45,540-y-step+5,915,540-y-step+5)
+def score(value):
+    return f(value, 2, True)
 
 
-def note(value, top=450):
-    block(45,top,value,16,855,color=muted)
+def panel(x, y, w, h, fill=SAND, radius=12):
+    canvas.setFillColor(HexColor(fill))
+    canvas.roundRect(x, H-y-h, w, h, radius, fill=1, stroke=0)
+    items.append(dict(type="box", x=x, y=y, w=w, h=h, fill=fill, radius=radius))
 
 
-def finish():
-    c.showPage()
+def line(x, y, x2, y2, color="#C9C6BF", width=1):
+    canvas.setStrokeColor(HexColor(color))
+    canvas.setLineWidth(width)
+    canvas.line(x, H-y, x2, H-y2)
 
 
-page("NLP semester project   /   Final defence","Evolution of Political Polarization in the United States")
-block(45,161,"How did political language differ across US news outlets from 2016 to 2019?",37,785,"Times-Roman")
-block(46,310,"NLP Analysis of News Coverage and Media Narratives",22,850,bold,teal)
-block(46,366,"Four October samples, 2016–2019   /   Presidential vote by state, 2016",18)
-block(46,465,", ".join(name for name, _ in team),15,color=muted)
-finish()
-
-page("Problem understanding","What can news language tell us about polarization?")
-item(140,"Motivation","Two outlets can cover the same election while giving different issues and voices prominence. Comparing their language makes those editorial choices measurable.")
-item(235,"Inputs and outputs","Inputs are English online articles, dates, outlets and state vote totals. Outputs are a three-class language score, outlet-by-October trends, headline topic shares and a state-level association.")
-item(340,"Scope","Six US outlets have observations in all four Octobers. Fox News appears in one. TV broadcasts and individual media exposure fall outside this sample.")
-note("The index compares language across articles. The state analysis asks whether that index tracks the 2016 vote share in places the articles mention.",462)
-finish()
-
-page("Data understanding","Two news corpora serve different purposes")
-table(136,[45,264,431],[208,155,480],["Source","Records used","Role and preparation"],[
-["Labelled Corpus",f"{m['n_corpus']:,} / {m['n_files']:,}","AllSides editors selected left, center and right examples. Remove boilerplate, short texts, repeated inputs and conflicting labels."],
-["All the News 2.0",f"{m['n_news']:,} / {m['raw_news']:,}","Four October files. Select seven outlets and headlines with political keywords, then deduplicate within outlet."],
-["Federal Elections 2016","51 jurisdictions","Extract Trump and Clinton popular votes by state and DC from the Federal Election Commission, printed page 6."]],step=87,size=17)
-note(f"Training labels after cleaning: {m['counts']['Left']:,} Left, {m['counts']['Center']:,} Center and {m['counts']['Right']:,} Right. The labelled archive lacks structured dates and publisher IDs. No synthetic articles are used.",438)
-finish()
-
-page("Data understanding","Headline topics changed across the four Octobers")
-rows=[]
-for year in range(2016,2020):
-    row=topics.loc["CNN",year]
-    rows.append([year,int(panel.loc[("CNN",year),"n"]),*[f"{row[k]:.1%}" for k in ["election","impeachment","immigration"]]])
-table(133,[45,200,370,565,745],[125,150,185,170,160],["CNN sample","Articles","Election terms","Impeachment","Immigration"],rows)
-block(45,344,"In October 2016, roughly one in five selected CNN headlines used an election term. In October 2019, impeachment appeared in roughly one in six.",19,850)
-note("Overlapping keyword groups count explicit wording. For example, “polls” counts toward election coverage and “asylum” toward immigration. Paraphrases can be missed.",435)
-finish()
-
-def article(outlet, title):
-    match = articles[(articles.outlet == outlet) & articles.title.str.startswith(title, na=False)]
-    assert len(match) == 1, (outlet, title, len(match))
-    return match.iloc[0]
+def text(x, y, w, value, size=22, font=BODY, color=INK, *, align="left", leading=None, role="Text", max_h=None):
+    value = str(value)
+    lines = simpleSplit(value, font, size, w)
+    lh = leading or size*1.35
+    height = (len(lines)-1)*lh + size*1.16
+    if max_h and height > max_h or y+height > H or x+w > W+1:
+        raise ValueError((len(slides), value, height, max_h))
+    canvas.setFillColor(HexColor(color))
+    canvas.setFont(font, size)
+    draw = {"left": canvas.drawString, "center": canvas.drawCentredString, "right": canvas.drawRightString}[align]
+    left = x + {"left": 0, "center": w/2, "right": w}[align]
+    for i, row in enumerate(lines):
+        if pdfmetrics.stringWidth(row, font, size) > w+1:
+            raise ValueError((value, w))
+        draw(left, H-y-size-i*lh, row)
+    items.append(dict(type="text", x=x, y=y, w=w, h=height, value=value, font=font, size=size,
+                      color=color, role=role, align=align, lines=lines))
 
 
-def signed(value):
-    return "0.00" if abs(value) < .005 else f"{value:+.2f}".replace("-", "−")
+def begin(section="", title="", *, dark=False, cue="", sources=()):
+    global items
+    if slides:
+        canvas.showPage()
+    bg = NAVY if dark else PAPER
+    canvas.setFillColor(HexColor(bg))
+    canvas.rect(0, 0, W, H, fill=1, stroke=0)
+    items = []
+    slides.append(dict(bg=bg, items=items, cue=cue, sources=sources))
+    if section:
+        text(96, 94, 1248, section.upper(), 18, STRONG, PEACH if dark else ORANGE, role="Section")
+        text(96, 131, 1248, title, 42, BOLD, PAPER if dark else NAVY, role="Title", max_h=54)
 
 
-cnn = article("CNN", "The Trump impeachment effort will be different from all the others")
-hill = article("The Hill", "Red-state Democrats worry impeachment may spin out of control")
-page("Data understanding   /   Two articles from 1 October 2019","How two outlets framed the impeachment inquiry")
-item(145,"CNN",f"“{cnn.title.split(' | ')[0]}.” The headline invites a historical comparison. The article score was {signed(cnn.score)}.")
-item(248,"The Hill",f"“{hill.title.split(' | ')[0]}.” The headline foregrounds electoral risk inside the Democratic Party. Its article score was {signed(hill.score)}.")
-block(45,370,f"For The Hill, the model assigned {hill.Left:.2f} Left, {hill.Center:.2f} Center and {hill.Right:.2f} Right. These probabilities measure how closely the language resembles the labelled examples.",19)
-note("Illustrative pair on the same date and topic. Scores use article openings. Original links and exact headlines are in results/articles.csv.gz.",465)
-finish()
+def foot(value, y=730):
+    text(96, y, 1248, value, 18, BODY, MUTED, role="Footnote", max_h=60)
 
-page("Model training","Learning the three editorial labels")
-item(134,"Representation","Use the first 350 words of each article. Remove outlet names, photo credits, timestamps, page furniture and digits. Unify quotes and dashes. TF-IDF weights words and word pairs.")
-item(231,"Training",f"Fit class-balanced logistic regression on {m['train']:,} articles. Choose C = {m['C']:g} by 3-fold macro-F1. Keep {m['test']:,} for one stratified test (seed 42).")
-item(329,"Application","For each historical article, subtract P(Left) from P(Right). Average that score across one outlet and October. The scale runs from −1 to +1.")
-note("We use the regression for historical comparisons because it gives class probabilities and lets us inspect the weight of each word and word pair.",456)
-finish()
 
-page("Leakage check","Publisher cues helped the first model predict labels")
-block(45,128,"Strongest words per class before and after removing publisher boilerplate",17,850,bold)
-table(163,[45,170,545],[115,365,365],["Class","Interim preprocessing","Cleaned text"],
-      [[label," ".join(top_before[label].head(7))," ".join(top_now[label].head(7))] for label in ["Left","Center","Right"]],step=58,size=15)
-interim = models[models.text.eq("interim")].iloc[0]
-words_clean = models.set_index("model").loc["TF-IDF words + LR"]
-note(f"Photo credits (“creditcredit”), Fox’s “You can now listen” banner, agency datelines and publication years were among the strongest cues. "
-     f"Removing them lowers the word model’s macro-F1 from {interim.macro_f1:.3f} to {words_clean.macro_f1:.3f} on the same test articles.",410)
-finish()
+def heading(x, y, w, title, size=25, color=NAVY):
+    text(x, y, w, title, size, BOLD, color, role="Panel heading", max_h=size*1.25)
 
-measured = models.dropna(subset=["macro_f1"])
-best = measured[measured.text.eq("cleaned")].sort_values("macro_f1").iloc[-1]
-page("Automatic evaluation   /   Model comparison",f"The best model reaches {best.macro_f1:.3f} macro-F1 on cleaned text")
-rows=[]
-for r in models.itertuples():
-    ci = "" if pd.isna(r.ci_low) else f"  [{r.ci_low:.3f}–{r.ci_high:.3f}]"
-    rows.append([r.model, r.text, f"{r.macro_f1:.3f}{ci}", f"{r.f1_center:.3f}", f"{r.accuracy:.3f}"])
-table(118,[45,425,520,735,830],[370,90,210,90,85],["Model","Text","Macro-F1 [95% CI]","Center F1","Accuracy"],rows,step=min(36,300//len(rows)),size=14)
-note(f"Every model uses the same {m['test']:,} test articles. We bootstrap the intervals with 1,000 samples. "
-     "The interim word model uses the original preprocessing on the final split.",446)
-finish()
 
-tuned = models[models.model.str.contains("fine-tuned")]
-linear_best = measured[measured.text.eq("cleaned") & ~measured.model.str.contains("fine-tuned")].sort_values("macro_f1").iloc[-1]
-if not tuned.empty:
-    top = tuned.sort_values("macro_f1").iloc[-1]
-    name = top.model.split(" (")[0]
-    page("Model training   /   Transformer",f"{name} reaches macro-F1 {top.macro_f1:.3f} on held-out articles")
-    item(122,"Setup",f"We fine-tuned {name} for {int(top.epochs)} epochs with up to {int(top.max_length)} tokens per article. We selected epoch {int(top.best_epoch)} on {int(top.dev):,} validation articles.")
-    item(222,"Result",f"{top.macro_f1:.3f} [{top.ci_low:.3f}–{top.ci_high:.3f}]. F1 Left {top.f1_left:.3f}, Center {top.f1_center:.3f}, Right {top.f1_right:.3f}. "
-                      f"The best linear model on cleaned text reaches {linear_best.macro_f1:.3f} on the same {m['test']:,} articles.")
-    overlap = OUT / "overlap_check.csv"
-    if overlap.exists():
-        o = pd.read_csv(overlap).set_index(["model","subset"]).macro_f1
-        far = o.get((top.run, "max cosine < 0.5")); alone = o.get((top.run, "no sibling in training"))
-        if far is not None and alone is not None:
-            item(330,"Overlap check",f"Macro-F1 is {far:.3f} after excluding close matches (cosine ≥ 0.5). Separately, excluding files with the same class and numeric prefix in training gives {alone:.3f}.")
-    note("The corpus lacks publisher IDs. These tests cannot establish how well the model handles publishers absent from training.",455)
-    finish()
+def table(x, y, widths, heights, rows, size=21, right=()):
+    start = len(items)
+    panel(x, y, sum(widths), heights[0], "#E4E2DD", 0)
+    yy = y
+    for i, (values, h) in enumerate(zip(rows, heights, strict=True)):
+        xx = x
+        line(x, yy, x+sum(widths), yy, "#9E9C96", 1.3)
+        for j, (v, w) in enumerate(zip(values, widths, strict=True)):
+            line(xx, yy, xx, yy+h, "#9E9C96", 1.3)
+            text(xx+14, yy+12, w-28, v, size, STRONG if not i else BODY, NAVY if not i or not j else INK,
+                 align="right" if j in right else "left", max_h=h-19)
+            xx += w
+        line(xx, yy, xx, yy+h, "#9E9C96", 1.3)
+        yy += h
+    line(x, yy, x+sum(widths), yy, "#9E9C96", 1.3)
+    del items[start:]
+    items.append(dict(type="table", x=x, y=y, w=sum(widths), h=sum(heights), rows=rows,
+                      widths=widths, heights=heights, size=size, right=right))
 
-    columns = {"1–2-gram LR": panel.score}
-    for r in tuned.itertuples():
-        path = OUT / f"transformer_{r.run}_outlets.csv"
-        if path.exists() and r.scored_news:
-            data = pd.read_csv(path).set_index(["outlet", "year"])
-            if not data.n.reindex(panel.index).equals(panel.n):
-                raise ValueError(f"Historical sample mismatch in {path}")
-            columns[r.model.split(" (")[0]] = data.score
-    if len(columns) > 1:
-        means = pd.DataFrame(columns).groupby(level="outlet").mean()
-        page("Historical news","The models give different scores to the same outlets")
-        order_t = ["CNN","Vox","Politico","The New York Times","CNBC","The Hill","Fox News"]
-        table(122,[45,330,520,710],[270,175,175,190],["Mean of October scores",*means.columns],
-              [[o,*[signed(v) for v in means.loc[o]]] for o in order_t if o in means.index],step=36,size=15)
-        note("Each October carries equal weight. Fox News appears only in 2017. The wide range of scores for the same outlet may reflect differences in how models use house style. The historical articles have no independent labels.",420)
-        finish()
 
-page("Automatic evaluation   /   Transfer to historical news","Outlet scores vary by year and by coverage")
-years=list(range(2016,2020))
-order=["CNN","CNBC","Politico","The Hill","The New York Times","Vox","Fox News"]
-rows=[]
-for outlet in order:
-    vals=[]
-    for year in years:
-        if (outlet,year) in panel.index:
-            v=panel.loc[outlet,year]
-            vals.append(f"{v.score:+.2f}  ({int(v.n):,})")
-        else: vals.append("—")
-    rows.append([outlet,*vals])
-table(125,[45,305,465,621,773],[248,150,150,145,140],["Mean score (n)",*["Oct "+str(y) for y in years]],rows,step=35,size=16)
-cnn_left = sum(panel.loc[("CNN",y),"score"] < panel.loc[("The Hill",y),"score"] for y in years)
-negative = (panel.score < 0).mean()
-fox = panel.loc[("Fox News",2017),"score"]
-note(f"CNN scored further left than The Hill in {cnn_left} of 4 samples. {negative:.0%} of outlet means are negative. Fox News scored {signed(fox)} in its only available October. A dash indicates no coverage. "
-     "The scale needs external validation before assigning party labels.",438)
-finish()
+def chart(start, kind, bounds, categories, names, values, colors, source):
+    del items[start:]
+    x, y, w, h = bounds
+    items.append(dict(type="chart", kind=kind, x=x, y=y, w=w, h=h, categories=categories,
+                      names=names, values=values, colors=colors, source=source))
 
-rhos = [r["rho"] for r in m["states"].values()]
-page("Voting and news coverage","The state association changes sign with the coverage cutoff" if min(rhos) < 0 < max(rhos)
-     else f"State correlations are {'negative' if max(rhos) < 0 else 'positive'} at every cutoff")
-selected=states[states["size"]>=10]
-left,bottom,w,h=80,140,420,205
-xmin,xmax=selected["mean"].min()-.025,selected["mean"].max()+.025
-ymin,ymax=.20,.80
-c.setStrokeColor(colors.HexColor(rule))
-for tick in [.3,.4,.5,.6,.7]:
-    y=bottom+(tick-ymin)*h/(ymax-ymin)
-    c.line(left,y,left+w,y)
-    block(45,540-y-8,f"{tick:.0%}",11,35,color=muted)
-for tick in [round(t,2) for t in np.arange(-1,1.001,.1 if xmax-xmin>.4 else .05)]:
-    if xmin<=tick<=xmax:
-        x=left+(tick-xmin)*w/(xmax-xmin)
-        block(x-15,408,f"{tick:.2f}",11,50,color=muted)
-for row in selected.itertuples():
-    x=left+(row.mean-xmin)*w/(xmax-xmin)
-    y=bottom+(row.r_share-ymin)*h/(ymax-ymin)
-    c.setFillColor(colors.HexColor(teal))
-    c.circle(x,y,4,stroke=0,fill=1)
-block(53,128,"Trump share of two-party vote",15,450,bold)
-block(117,429,"Mean article score for the state mentioned",14,405)
-block(560,138,"Spearman rank correlation",20,345,bold)
-for i,(key,r) in enumerate(m["states"].items()):
-    block(560,190+43*i,f"≥{key} articles    {r['states']} states    ρ = {r['rho']:+.2f}    p = {r['p_value']:.3f}",15,365)
-block(560,331,"Each dot is one state with at least ten eligible October 2016 articles. States receive equal weight.",16,345)
-note("Articles mentioning exactly one jurisdiction provide a proxy for coverage about a place. Audience exposure, local readership and voting causality remain unmeasured.",469)
-finish()
 
-page("Conclusions","Outlet differences persist among confident predictions")
-n_confident = int(panel.n_confident.sum())
-stable = int((panel.score * panel.score_confident > 0).sum())
-item(131,"Confidence filter",f"The highest class probability exceeds 0.60 for {n_confident:,} of {m['n_news']:,} articles ({n_confident/m['n_news']:.1%}). The average score keeps its sign in {stable} of {len(panel)} outlet and year combinations.")
-cv_path = OUT / "grouped_cv.csv"
-if cv_path.exists():
-    cv = pd.read_csv(cv_path)
-    if cv.test.sum() != m["n_corpus"] or not cv.C.eq(m["C"]).all():
-        raise ValueError("Rerun grouped_cv.py for the current model")
-    item(236,"Grouped validation",f"With C fixed at {m['C']:g}, the regression averages {cv.macro_f1.mean():.3f} macro-F1 across five folds. Files with the same numeric prefix stay together. One prefix can cover several events.")
-item(342,"Voting", "None of the three state correlations reaches the 5% significance threshold. An article mentioning a state tells us little about what its residents read.")
-note("Two independent readers could check the historical scores on a sample of 150 articles. The current results measure similarity to AllSides labels.",455)
-finish()
+def open_talk():
+    begin(dark=True, cue="Артем · 0:00–0:20. Ми досліджуємо, як американські медіа пишуть про політику. Нас цікавить, що впізнає алгоритм, коли ми просимо його визначити політичну позицію тексту. Почнемо з двох реальних заголовків.",
+          sources=["Карта виборів зі слайда 1 проміжного захисту команди."])
+    text(96, 90, 1248, "Політична мова в новинах США", 70, BOLD, PAPER, role="Title", max_h=88)
+    text(96, 172, 650, "2016–2019", 62, BOLD, PEACH)
+    panel(96, 315, 120, 5, PEACH, 0)
+    text(96, 365, 626, "Що впізнає модель у новині — політичну позицію чи почерк редакції?", 34, RUB, PAPER, leading=46)
+    text(96, 613, 733, "Артем Онищук · Максим Мацелюх · Іван Полянський", 26, RUB, PAPER)
+    text(96, 666, 700, "Обробка природної мови · Фінальний захист", 21, BODY, PALE)
+    canvas.drawImage(str(ASSETS / "election-map.png"), 838, H-665, 463, 463)
+    items.append(dict(type="image", x=838, y=202, w=463, h=463))
 
-page("Data and reproducibility","Sources and evidence")
-for i,(label,url,detail) in enumerate([
-("Labelled Corpus – Political Bias","https://www.kaggle.com/datasets/surajkarakulath/labelled-corpus-political-bias-hugging-face","Article text and editor-selected AllSides perspectives, distributed by Suraj Karakulath."),
-("All the News 2.0","https://github.com/Cerpint4xt/All_the_News_2_0_Component_One","Component One corpus. Monthly archives used here cover October 2016, 2017, 2018 and 2019."),
-("Federal Elections 2016","https://www.fec.gov/resources/cms-content/documents/federalelections2016.pdf","Federal Election Commission. State popular votes from the table on printed page 6.")]):
-    y=132+i*85
-    block(45,y,label,21,850,bold,teal)
-    c.linkURL(url,(45,540-y-29,420,540-y),relative=0)
-    block(45,y+32,detail,17)
-block(45,410,"The repository includes article predictions, outlet averages and state comparisons. The README describes the sampling rules and how to reproduce each evaluation.",17)
-finish()
+    begin("Дебати у США · 5 жовтня 2016 року", "Який із цих заголовків написала CNN?",
+          cue="Артем · 0:20–0:45. Один заголовок написала CNN, другий належить The Hill. Попросіть підняти руки тих, хто обрав перший варіант. Зачекайте кілька секунд. Різниця між заголовками рівно в одному слові.",
+          sources=["All the News 2.0. results/newsroom/pairs.csv, 5 жовтня 2016 року, пара 148db7134a та 5b6449bda7."])
+    pair = debates()
+    for i, (key, color) in enumerate([("a", BLUE), ("b", RUST)]):
+        y = 232 + i*204
+        first, rest = pair["headline_"+key].split(" ", 1)
+        text(94, y-16, 310, first, 126, BOLD, color, align="center")
+        text(457, y+37, 892, rest, 38, RUB, NAVY, max_h=60)
+    panel(96, 410, 1248, 2, "#D5D1C8", 0)
+    text(96, 667, 1248, "Один заголовок належить CNN, другий — The Hill.", 26, BODY, MUTED)
 
-page("Team contributions","Team members and contributions")
-table(145,[45,320],[250,580],["Team member","Contribution"],team,step=100)
-finish()
-c.save()
+
+def debates():
+    pairs = pd.read_csv(DATA / "newsroom/pairs.csv")
+    return pairs[pairs.headline_a.eq("5 takeaways from the vice presidential debate")].iloc[0]
+
+
+def newsroom():
+    variants = read("newsroom/variants.json")
+    clean = variants["clean"]
+    acc = clean["characters"]["balanced_accuracy"]
+    simple = variants["plain"]["characters"]["balanced_accuracy"]
+    begin("Почерк редакції", "CNN написала «5», а The Hill — «Five»",
+          cue="Артем · 0:45–1:25. Ця пара за 2016 рік лише ілюструє стиль. Сам тест проводили на іншому році. Ми прибрали назви видань і повтори заголовків, навчили логістичну регресію на 13 008 заголовках за 2016–2018 роки. Вона бачила фрагменти по 3–5 символів. Оцінювали середню повноту шести видань, щоб великі редакції не визначали результат. Зміст і тема теж можуть допомагати моделі.",
+          sources=["results/newsroom/variants.json, clean і plain. results/newsroom/pairs.csv. newsroom.py."])
+    text(92, 234, 561, f(100*acc, 1)+"%", 119, BOLD, BLUE, max_h=146)
+    text(98, 417, 500, "збалансованої точності у визначенні видання за самим заголовком.", 28, RUB, NAVY)
+    heading(715, 257, 624, "А якщо навмання?", 33)
+    text(715, 319, 590, f"Якщо вибирати з шести видань навмання, отримаємо {f(100*clean['chance'],1)}%.", 26)
+    heading(715, 456, 620, "А якщо прибрати пунктуацію?", 31)
+    text(715, 515, 590, f"Коли залишили тільки літери й цифри, точність за тією ж метрикою впала до {f(simple*100,1)}%.", 25)
+    foot(f"Прибрали назви видань і взяли фрагменти по 3–5 символів. Навчання — {n(clean['train'])} заголовків за 2016–2018 роки. Тест — {n(clean['test'])} за 2019 рік.", 704)
+
+    stats = read("experiments/summary.json")["recall_by_marker"]["Right recall, fox_listen_plug"]
+    begin("Аналіз помилок", "Хто підказав моделі відповідь? Кнопка «Слухати»", dark=True,
+          cue="Максим · 1:25–2:05. Уявіть, що ви навчаєте модель розуміти політику, а вона вивчає кнопку прослуховування. Порівнюємо дві групи статей із міткою Right. Це частка правильних відповідей у кожній групі. Після спільного очищення назв, підписів, цифр і службових рядків macro-F1 моделі на словах знизився з 0,681 до 0,551. Виділити ефект лише однієї фрази за цим порівнянням не можна.",
+          sources=["results/experiments/summary.json, recall_by_marker. results/model_comparison.csv, TF-IDF words + LR."])
+    text(96, 235, 1250, "“You can now listen to Fox News articles!”", 54, BOLD, PEACH, max_h=72)
+    text(96, 348, 1238, "Як часто базова модель правильно розпізнавала статті з міткою Right?", 28, BODY, PAPER)
+    for i,(key,label) in enumerate([("with","із цією фразою"),("without","без неї")]):
+        count,recall = stats[key]
+        x = 96+i*646
+        panel(x, 435, 584, 3, PEACH, 0)
+        text(x, 458, 590, f(100*recall,1)+"%", 85, BOLD, PAPER)
+        text(x, 579, 590, f"{label}  ·  {n(count)} статей", 25, BODY, PALE)
+    text(96, 704, 1230, "Перед наступним навчанням прибрали назви видань, службові рядки й підписи до фото.", 22, BODY, PALE)
+
+
+def models():
+    begin("Навчання на AllSides", "ModernBERT майже наздогнала RoBERTa",
+          cue="Максим · 2:05–3:00. У корпусі 17 016 очищених статей із мітками Left, Center і Right. Для індексу архівних текстів використовуємо інтерпретовану регресію на словах і парах слів. Для класифікації донавчили трансформери. Перед кожною моделлю ті самі 350 слів, максимум 512 токенів. Після трьох епох обрали ваги за валідацією. Ансамбль усереднює ймовірності двох RoBERTa. Для різниці ModernBERT та RoBERTa парний 95% інтервал від −0,0200 до +0,0011. Маємо один запуск кожної моделі.",
+          sources=["results/model_comparison.csv, results/modern_full/metrics.json, results/transformer_*_cleaned.json, results/ensemble.json."])
+    labels = ["TF-IDF + регресія", "ModernBERT", "DistilRoBERTa", "RoBERTa", "Ансамбль 50/50"]
+    values = [m["macro_f1"], modern["macro_f1"], distil["macro_f1"], rob["macro_f1"], ens["macro_f1"]]
+    colors = [GREY, RUST, BLUE, BLUE, NAVY]
+    heading(96, 239, 745, "Macro-F1 на 3 404 тестових статтях", 27)
+    start = len(items)
+    for i,(label,v,color) in enumerate(zip(labels,values,colors)):
+        y=316+i*66
+        text(88, y+7, 242, label, 21, BODY, NAVY, align="right")
+        panel(350,y,484*v,44,color,0)
+        text(350+484*v-99,y+7,84,f(v),21,STRONG,"#FFFFFF",align="right")
+    chart(start,"bars",[82,292,772,363],labels,["Macro-F1"],[values],colors,
+          "results/metrics.json, modern_full/metrics.json, transformer_*_cleaned.json і ensemble.json, macro_f1")
+    heading(898, 240, 459, "Три епохи на AllSides", 27)
+    text(898, 302, 445, "RoBERTa та ModernBERT навчали на тих самих 12 250 статтях. На 1 362 інших статтях обрали найкращу епоху.", 23)
+    gap=rob["macro_f1"]-modern["macro_f1"]
+    text(895, 475, 444, f(gap,4), 55, BOLD, RUST)
+    text(898, 560, 448, "Такою була перевага RoBERTa за macro-F1. Статистично її не підтвердили.", 22)
+    foot("Macro-F1 однаково зважує класи Left, Center і Right. Ансамбль усереднює прогнози RoBERTa та DistilRoBERTa.", 706)
+
+    begin("Довший контекст", "Чи варто моделі дочитувати статтю?",
+          cue="Максим · 3:00–3:45. Пораду після проміжного захисту перевірили на ModernBERT і GTE від Alibaba. У кожному рядку ваги незмінні. Пілоти навчали на 4 096 статтях одну епоху з лімітом 1 024 токени. Оновлювали три останні шари і класифікатор. У повному запуску оновлювали всі шари енкодера з лімітом 512 токенів. На тесті ми зняли бар’єр у 350 слів, звідси 0,868 замість 0,871. Різні режими навчання не дозволяють приписати розбіжність одному чиннику.",
+          sources=["results/modern_full/metrics.json, context.all. results/long_context/*.paired.json, all."])
+    trials = [read("long_context/"+s+".paired.json")["all"] for s in ("ModernBERT-base","gte-modernbert-base")]
+    trials.append(modern["context"]["all"])
+    rows = [["Донавчання", "512 токенів", "1 024 токени", "Зміна macro-F1"]]
+    for lab, rec in zip(["ModernBERT · пілот", "GTE від Alibaba · пілот", "ModernBERT · повне"],trials):
+        rows.append([lab, f(rec["macro_f1_before"]), f(rec["macro_f1_after"]),f(rec["delta"],3,True)])
+    table(96,235,[434,239,254,321],[63,68,68,68],rows,24,[1,2,3])
+    rec=trials[-1]
+    text(96, 553, 1240, f"У пілотах довший текст допоміг. Після повного донавчання ModernBERT виправила {rec['gained']} помилок, але помилилася ще в {rec['lost']} випадках. Виграшу від довшого тексту не виявили.", 27, RUB, NAVY, max_h=133)
+    foot("На тесті зняли обмеження у 350 слів. Пілоти навчалися з лімітом 1 024 токени, повна модель — з лімітом 512.", 714)
+
+
+def paired_stories():
+    pairs = pd.read_csv(DATA / "newsroom/pairs.csv")
+    bad = pairs[pairs.headline_a.str.contains("Trump campaign is hanging out")].iloc[0]
+    record=next(r for r in read("newsroom/matching.json") if r["threshold"]==.75)
+    reduction=100*(1-record["matched"]/record["reference"])
+    begin("Зіставлення заголовків · 20 жовтня 2016 року", "Один Трамп, два Обами. Це одна подія?",
+          cue="Іван · 3:45–4:30. GTE шукала пари найближчих заголовків із різних редакцій за один день. З дебатами все вдалося. Але тут перший заголовок про зустріч із братом Барака Обами, а другий про слова самого Барака Обами. Схожість перевищила наш поріг 0,75. Тому говоримо про схожі заголовки. У середньому розрив індексів статей для таких пар на 7,6% менший, ніж у всіх парах тих самих видань за той самий день. Індекс регресії дорівнює P(Right) мінус P(Left).",
+          sources=["All the News 2.0. results/newsroom/pairs.csv, рядок 47d22f47a7 та 65ed0bfe75. results/newsroom/matching.json, поріг 0,75."])
+    for i,key in enumerate(["a","b"]):
+        x=96+i*650
+        text(x,240,585,bad["outlet_"+key],26,STRONG,ORANGE)
+        text(x,303,580,"“"+bad["headline_"+key]+"”",32,BOLD,NAVY,max_h=145)
+    text(96,465,1235,f"Подібність за GTE — {f(bad.cosine)}. Модель об’єднала новину про брата Обами з цитатою самого Обами.",24)
+    panel(96,558,1248,2,"#C8C4BA",0)
+    text(96,586,328,"−"+f(reduction,1)+"%",65,BOLD,RUST)
+    text(402,582,941,f"У {n(record['n'])} парах зі схожими заголовками середній розрив між індексами статей був меншим. Він становив {f(record['matched'])} проти {f(record['reference'])} для всіх пар тих самих видань за той самий день.",23,BODY,NAVY)
+    foot(f"Індекс = P(Right) − P(Left). Логістична регресія оцінила {n(m['n_news'])} статей із семи видань за жовтень кожного року від 2016 до 2019.",718)
+
+
+def votes():
+    begin("Вибори 2016 року", "Чи можна за новинами вгадати, як голосував штат?",
+          cue="Іван · 4:30–5:05. Індекс регресії лежить між −1 і +1. Кожна точка на графіку відповідає одному штату. Ми зіставили середній індекс статей про нього з часткою голосів за Трампа серед двох основних кандидатів. Для порогів 5, 10 та 20 статей отримали p приблизно 0,061, 0,556 та 0,653. Ми не знаємо, які новини насправді читали мешканці цих штатів.",
+          sources=["results/state_votes.csv, results/metrics.json, states. FEC, Federal Elections 2016, с. 6."])
+    selected = pd.read_csv(DATA / "state_votes.csv").query("size >= 10")
+    start = len(items)
+    text(96, 232, 750, "Частка Трампа серед голосів за двох кандидатів", 22, STRONG, NAVY)
+    for t in range(30, 71, 10):
+        y = 599-(t-30)*7.5
+        line(166, y, 785, y)
+        text(87, y-12, 62, f"{t}%", 18, BODY, MUTED, align="right")
+    for i in range(7):
+        x = 166+i*103
+        text(x-40, 613, 80, f(-.6+i*.1, 1), 18, BODY, MUTED, align="center")
+    for row in selected.itertuples():
+        x, y = 166+(row.mean+.6)*1030, 599-(row.r_share-.30)*750
+        panel(x-8, y-8, 16, 16, BLUE, 8)
+    text(124, 658, 679, "Середній індекс статей про штат", 20, BODY, NAVY, align="center")
+    chart(start, "scatter", [91, 237, 712, 453], selected.state.tolist(), ["Частка голосів за Трампа"],
+          [selected["mean"].tolist(), selected.r_share.tolist()], [BLUE], "results/state_votes.csv, size >= 10, mean та r_share")
+    result=m["states"]["10"]
+    text(858, 247, 480, f(result["rho"],2), 65, BOLD, RUST)
+    text(861, 348, 466, "Кореляція Спірмена для 20 штатів із щонайменше 10 статтями про кожен. Значення p = "+f(result["p_value"])+".", 23)
+    text(861, 519, 480, "За жодного з трьох порогів ми не виявили статистично значущого зв’язку.", 27, BOLD, NAVY)
+    foot("Одна точка — один штат. Перевірили три пороги відбору — щонайменше 5, 10 або 20 статей про штат.",718)
+
+
+def live_demo():
+    begin("Живе демо · Gradio", "Що скаже RoBERTa про ті самі дебати?",
+          cue="Артем · 5:05–6:05. До виступу завантажте roberta-post.zip у /content у Colab, виконайте всі клітинки та перевірте назву моделі під формою. На захисті відкрийте готову форму, натисніть «Дебати», потім «Визначити позицію». Замініть у заголовку 5 на Five, залишивши текст без змін. Порівняйте оцінки. Що змінилося? Нагадайте, що цей класифікатор бачить і заголовок, і уривок. У регресії індекси цілих статей CNN і The Hill про ці дебати становили −0,96 та +0,01. Тут працює RoBERTa на уривку.",
+          sources=[DEMO_URL, "All the News 2.0, CNN, 5 жовтня 2016. PostClassifier.ipynb, приклад «Дебати» з вагами RoBERTa."])
+    text(96, 244, 668, debates().headline_a, 35, BOLD, NAVY, max_h=110)
+    text(96, 390, 602, "“For one night, Mike Pence put a calmer, gentler face on the 2016 Republican ticket. And Tim Kaine’s pestering style helped him do it.”", 25)
+    text(96, 577, 625, "CNN, 5 жовтня 2016 року · початок статті", 20, BODY, MUTED)
+    panel(791,228,553,369)
+    text(822, 260, 493, "Прогноз для прикладу «Дебати»",22,STRONG,NAVY)
+    text(815,309,500,"99,7%",89,BOLD,BLUE)
+    text(822,434,485,"Лівий",36,BOLD,NAVY)
+    text(822,519,503,"Центристський 0,2%    Правий 0,1%",21,BODY,INK)
+    link = "Відкрити демо в Google Colab"
+    text(96, 666, 568, link, 29, BOLD, BLUE, role="Colab")
+    items[-1]["url"] = DEMO_URL
+    width = pdfmetrics.stringWidth(link, BOLD, 29)
+    canvas.linkURL(DEMO_URL, (96,H-712,96+width,H-657), relative=0, thickness=0)
+    line(96, 708, 96+width, 708, BLUE, 1.5)
+    text(688,668,660,"Що зміниться, якщо замінити «5» на «Five»?",24,STRONG,NAVY,align="right")
+
+
+def conclusion():
+    name="The New York Times"
+    news=pd.read_csv(DATA/"articles.csv.gz")
+    rt=pd.read_csv(DATA/"transformer_roberta-base_cleaned_outlets.csv")
+    selected=rt[rt.outlet.eq(name)]
+    scores = [news[news.outlet.eq(name)].score.mean(),np.average(selected.score,weights=selected.n)]
+    assert selected.n.sum()==news.outlet.eq(name).sum()
+    begin("Висновок", "The New York Times змінила позицію?",dark=True,
+          cue="Іван · 6:05–6:40. Дайте аудиторії секунду помітити різні знаки. Ми змінили тільки модель. Обидві отримали ті самі статті. На AllSides ми непогано відтворюємо мітки, але в історичному архіві невідомо, наскільки точно вони передають позицію тексту. Для незалежної перевірки підготували 150 статей без назв видань. Дякуємо, готові до запитань.",
+          sources=["results/articles.csv.gz, results/transformer_roberta-base_cleaned_outlets.csv. Середнє за статтями, зважене за їх кількістю."])
+    text(96,222,1248,"Ми змінили тільки модель.",36,RUB,PEACH)
+    for i,(label,num) in enumerate(zip(["Логістична регресія","RoBERTa"],scores)):
+        x=96+i*649
+        text(x,339,594,score(num),96,BOLD,PAPER)
+        text(x,475,597,label,25,BODY,PALE)
+    panel(96,563,1248,3,PEACH,0)
+    text(96,602,1221,f"Середній індекс тих самих статей змінив знак. Щоб відрізнити політичну позицію від стилю редакції, потрібні незалежні оцінки читачів.",29,RUB,PAPER,max_h=130)
+    text(96,745,1248,"Ми підготували 150 текстів для перевірки. Читачі не бачитимуть назв видань і прогнозів моделей.",19,BODY,PALE)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--layout", type=Path, help="Save the layout for an editable export")
+    args = parser.parse_args()
+    m = read("metrics.json")
+    rob = read("transformer_roberta-base_cleaned.json")
+    modern = read("modern_full/metrics.json")
+    distil = read("transformer_distilroberta-base_cleaned.json")
+    ens = read("ensemble.json")
+    DEST.parent.mkdir(parents=True, exist_ok=True)
+    slides = []
+    canvas = Canvas(str(DEST), pagesize=(W, H), invariant=1)
+    canvas.setTitle("Політична мова в новинах США, 2016–2019 · Фінальний захист")
+    canvas.setAuthor("Артем Онищук, Максим Мацелюх, Іван Полянський")
+    open_talk()
+    newsroom()
+    models()
+    paired_stories()
+    votes()
+    live_demo()
+    conclusion()
+    assert len(slides) == 10
+    canvas.save()
+    if args.layout:
+        args.layout.write_text(json.dumps(slides, ensure_ascii=False), encoding="utf-8")
+    print(DEST, len(slides))
