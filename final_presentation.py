@@ -94,6 +94,8 @@ class Deck:
         fill = self.slide.background.fill
         fill.solid()
         fill.fore_color.rgb = RGBColor.from_string(bg[1:])
+        if getattr(self, "speaker", ""):
+            notes = f"Говорить: {self.speaker}. {notes}"
         if notes:
             self.slide.notes_slide.notes_text_frame.text = notes.replace("—", "-").replace("–", "-")
 
@@ -274,6 +276,10 @@ def s_data():
         D.rect(x, 588, w, 54, color, 0)
         D.text(x + 18, 603, w - 30, f"{label} {n(c)} · {round(100 * c / total)}%", 20, STRONG, "#FFFFFF")
         x += w
+    pair = pd.read_csv(RES / "newsroom/pairs.csv").query("headline_a == '5 takeaways from the vice presidential debate'").iloc[0]
+    D.text(96, 676, 1248, "Приклад з архіву, 5 жовтня 2016", 18, BODY, MUTED)
+    D.text(96, 708, 600, f"{pair.outlet_a}: «{pair.headline_a}»", 19, STRONG, NAVY)
+    D.text(720, 708, 624, f"{pair.outlet_b}: «{pair.headline_b}»", 19, STRONG, NAVY)
 
 
 def s_archive():
@@ -586,9 +592,15 @@ def s_team():
     D.text(420, 684, 600, "github.com/Sneezyan123/nlp_project", 20, STRONG, BLUE, url=REPO_URL)
 
 
+A, M, I = "Артем", "Максим", "Іван"
+SPEAKERS = dict(s_title=A, s_task=A, s_data=A, s_archive=I, s_cleaning=M, s_models=A, s_checks=M,
+                s_heatmap=M, s_models_disagree=M, s_pairs=I, s_states=I, s_demo=A, s_conclusions=I, s_team=I)
+
+
 if __name__ == "__main__":
     for build in (s_title, s_task, s_data, s_archive, s_cleaning, s_models, s_checks, s_heatmap,
                   s_models_disagree, s_pairs, s_states, s_demo, s_conclusions, s_team):
+        D.speaker = SPEAKERS[build.__name__]
         build()
     D.save()
     print(PDF, PPTX, D.count)
