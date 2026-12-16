@@ -50,6 +50,7 @@ TYPOGRAPHY = [(re.compile(r"[“”„«»]"), '"'), (re.compile(r"[‘’‚`]"
               (re.compile(r"\s*(?:--+|[‒-―])\s*"), " - "), (re.compile(r"…"), "..."), (re.compile(r" "), " ")]
 PUNCTUATION = re.compile(r"[^\w\s]+")
 SEED = 42
+MAIN_MODEL = "TF-IDF 1–2-grams + LR"
 
 
 def words(text):
@@ -78,14 +79,16 @@ def fingerprint(text):
     return hashlib.sha256(words(text).encode()).hexdigest()
 
 
-def training_data():
+def training_data(preprocess=None):
+    """preprocess=raw_features reproduces the interim corpus used by experiments.py."""
+    preprocess = preprocess or features
     rows = []
     with zipfile.ZipFile(DATA / "corpus.zip") as archive:
         for file in archive.namelist():
             label = file.split(" ")[0]
             if label in LABELS and file.endswith(".txt"):
                 text = archive.read(file).decode("utf-8-sig", "replace")
-                body = features(text)
+                body = preprocess(text)
                 if len(body.split()) >= 40:
                     rows.append((fingerprint(body), file, label, body, raw_features(text)))
     frame = pd.DataFrame(rows, columns=["id", "file", "label", "text", "raw"])
@@ -98,7 +101,8 @@ def split(corpus):
     return train_test_split(corpus, test_size=.2, random_state=SEED, stratify=corpus.label)
 
 
-def news_data():
+def news_data(preprocess=None, *, include_raw=False):
+    preprocess = preprocess or features
     csv.field_size_limit(20_000_000)
     rows = []
     raw = 0
@@ -110,10 +114,12 @@ def news_data():
                     continue
                 if not POLITICS.search(row["title"]):
                     continue
-                body = features(row["article"])
+                body = preprocess(row["article"])
                 if len(body.split()) >= 40:
-                    rows.append((year, row["publication"], row["date"][:10], row["title"], row["url"], body, fingerprint(body)))
-    frame = pd.DataFrame(rows, columns=["year","outlet","date","title","url","text","id"])
+                    record = (year, row["publication"], row["date"][:10], row["title"], row["url"], body, fingerprint(body))
+                    rows.append(record + (raw_features(row["article"]),) if include_raw else record)
+    columns = ["year","outlet","date","title","url","text","id"]
+    frame = pd.DataFrame(rows, columns=columns + (["raw"] if include_raw else []))
     return frame.drop_duplicates(["outlet","id"]).copy(), raw
 
 
@@ -141,7 +147,7 @@ def linear_models():
     return [
         ("TF-IDF words + LR, interim preprocessing", "raw", words_, lr, [1.0]),
         ("TF-IDF words + LR", "text", words_, lr, [0.3, 1, 3, 10]),
-        ("TF-IDF 1–2-grams + LR", "text", bigrams, lr, [3, 10, 30, 100]),
+        (MAIN_MODEL, "text", bigrams, lr, [3, 10, 30, 100]),
         ("TF-IDF 1–2-grams + linear SVM", "text", bigrams, svm, [0.1, 0.3, 1, 3]),
         ("TF-IDF letter 2–5-grams + linear SVM", "text", chars, svm, [0.1, 0.3, 1, 3]),
     ]
@@ -191,12 +197,27 @@ def state_analysis(news):
     frame = votes.merge(frame, on="state")
     frame["r_share"] = frame.trump / (frame.trump + frame.clinton)
     frame.to_csv(OUT / "state_votes.csv", index=False)
+    return state_correlations(frame)
+
+
+def state_correlations(frame):
     results = {}
     for cutoff in [5, 10, 20]:
         selected = frame[frame["size"] >= cutoff]
-        rho = spearmanr(selected["mean"], selected.r_share).statistic if len(selected) > 2 else None
-        results[cutoff] = {"states":len(selected), "articles":int(selected["size"].sum()), "rho":rho}
+        rho, p = None, None
+        if len(selected) > 2 and selected["mean"].nunique() > 1 and selected.r_share.nunique() > 1:
+            rho, p = spearmanr(selected["mean"], selected.r_share)
+        results[cutoff] = {"states":len(selected), "articles":int(selected["size"].sum()), "rho":rho, "p_value":p}
     return results
+
+
+def outlet_panel(news):
+    confident = news[LABELS].max(axis=1) > .6
+    return news.assign(confident=confident, selected=news.score.where(confident)).groupby(
+        ["outlet", "year"]
+    ).agg(n=("score", "size"), score=("score", "mean"), left=("Left", "mean"),
+          center=("Center", "mean"), right=("Right", "mean"), n_confident=("confident", "sum"),
+          coverage=("confident", "mean"), score_confident=("selected", "mean"))
 
 
 def narrative_counts(news):
@@ -217,7 +238,7 @@ def main():
     comparison.drop(columns="matrix").to_csv(OUT / "model_comparison.csv", index=False)
 
     # The best probabilistic linear model scores the historical news: its probabilities and weights can be inspected.
-    main_model = "TF-IDF 1–2-grams + LR"
+    main_model = MAIN_MODEL
     tfidf, model, predictions = fitted[main_model]
     # Word models before and after cleaning share one feature type, so their strongest words are comparable.
     top_features(*fitted["TF-IDF words + LR"][:2]).to_csv(OUT / "top_features.csv", index=False)
@@ -231,7 +252,7 @@ def main():
         news[label] = probabilities[:,i]
     news["score"] = news.Right - news.Left
     news.drop(columns="text").to_csv(OUT / "articles.csv.gz", index=False)
-    panel = news.groupby(["outlet","year"]).agg(n=("score","size"),score=("score","mean"),left=("Left","mean"),center=("Center","mean"),right=("Right","mean"))
+    panel = outlet_panel(news)
     narrative_counts(news)
     panel.to_csv(OUT / "outlet_october.csv")
     main_row = comparison.set_index("model").loc[main_model]
@@ -242,8 +263,9 @@ def main():
                   macro_f1_ci=[main_row.ci_low, main_row.ci_high],
                   base_accuracy=baseline.accuracy, base_f1=baseline.macro_f1,
                   per_class=classification_report(test.label,predictions,output_dict=True), matrix=main_row.matrix,
-                  comparison=comparison.to_dict("records"), states=state_analysis(news))
-    (OUT / "metrics.json").write_text(json.dumps(result,indent=2,default=float),encoding="utf-8")
+                  comparison=comparison.astype(object).where(comparison.notna(), None).to_dict("records"),
+                  states=state_analysis(news))
+    (OUT / "metrics.json").write_text(json.dumps(result,indent=2,default=float,allow_nan=False),encoding="utf-8")
     print(comparison[["model","text","macro_f1","ci_low","ci_high"]].round(3).to_string(index=False))
     print(panel[["n","score"]].unstack().round(2))
 

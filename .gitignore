@@ -15,3 +15,6 @@ Thumbs.db
 /data/*.part
 /logs/
 /checkpoints/
+/results/experiments/*_masked.csv.gz
+/results/smoke/
+/annotation/
