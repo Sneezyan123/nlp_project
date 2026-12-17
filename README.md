@@ -2,7 +2,7 @@
 
 Як відрізнялася мова семи американських видань у жовтні 2016–2019 років? Чи пов’язана мова статей про окремі штати з результатами президентських виборів 2016 року?
 
-[Презентація для захисту (PDF)](output/pdf/final.pdf) · [PowerPoint](output/pptx/final.pptx) · [Демо в Colab](https://colab.research.google.com/drive/1fKeBmgtqywq1TLyPmJsn0jrOr82gIzRg) · [Індивідуальні звіти](reports/) · [Блокнот Colab](newsroom.ipynb) · [Порівняння видань](results/outlet_october.csv) · [Метрики](results/metrics.json) · [Аналіз помилок](results/experiments/README.md)
+[Презентація для захисту (PDF)](output/pdf/final.pdf) · [PowerPoint](output/pptx/final.pptx) · [Демо в Colab](https://colab.research.google.com/drive/1fKeBmgtqywq1TLyPmJsn0jrOr82gIzRg) · Індивідуальні звіти — [Артем Онищук](reports/onyshchuk.md) і [Іван Полянський](reports/Ivan_Polianskyi_NLP.pdf) · [Блокнот Colab](newsroom.ipynb) · [Порівняння видань](results/outlet_october.csv) · [Метрики](results/metrics.json) · [Аналіз помилок](results/experiments/README.md)
 
 ## Висновки
 
